@@ -45,7 +45,7 @@ class SaveCard extends Phaser.Scene{constructor(){super('SaveCard');}
   if(!ok)CodeUI.show(c);}}
 // full-screen QR at device resolution (for long codes)
 const QRBig={show(q){this.hide();KXStyle();const n=q.getModuleCount(),px=Math.min(innerWidth,innerHeight)*0.82*(window.devicePixelRatio||1),cell=Math.max(2,Math.floor(px/(n+8)));
-  const d=document.createElement('div');d.id='kx-qrbig';d.style.cssText='position:fixed;inset:0;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:60';
+  const d=document.createElement('div');d.id='kx-qrbig';d.style.cssText='position:fixed;inset:0;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2000';
   const img=new Image();img.src=q.createDataURL(cell,cell*4);img.style.cssText=`width:${Math.min(innerWidth,innerHeight)*0.82}px;height:auto;image-rendering:pixelated`;
   const t=document.createElement('p');t.textContent='點一下關閉';t.style.cssText='font:20px "PingFang TC",sans-serif;color:#7a5a9a';d.appendChild(img);d.appendChild(t);d.onclick=()=>this.hide();document.body.appendChild(d);},
  hide(){const e=document.getElementById('kx-qrbig');if(e)e.remove();}};

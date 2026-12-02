@@ -809,3 +809,164 @@ Raymond 經 Yuki 核准只整合到 `/workspace/princess-game-p0/` 副本。沒�
 - `tests_p0/b13_part_c_playtest.py` 新增 `card_buttons_do_not_overlap_or_overflow`：戰敗／過關卡上所有按鈕矩形不得互疊、不得超出卡片、兩鈕間距至少 12px、距卡片底至少 8px，且 hit 與美術尺寸一致；標題／副標亦不得壓到按鈕。失敗時寫入 `issues`。座標斷言改為 462／560。
 - 重跑：Part C 14/14（含新檢查）、Part A 8/8、Part B 13/13、`p0`／`p0_hero_jobs`／`p0b`／`p0c` 皆 exit 0；`b12_preflight.py` 17 支 runner 全過，`validate_regressions_b11.py` 9/9。JS／console 錯誤 0。
 - 新截圖：`shots_p0/35_05b_defeat_card.png`、`shots_p0/35_06b_win_card.png`（同步更新 `35_05_defeat_card.png`、`35_06_win_card.png` 為修正後畫面）。
+
+---
+
+# 第十四批：開局太難（第 1 波一座塔殺不死任何怪）— 根因、重調、實機驗證（2026-12-02，新加坡時間 UTC+8）
+
+只改副本 `/workspace/princess-game-p0`，無 stage／commit／push／deploy，HEAD 仍 detached `d3432ff`（與線上一致），push URL 維持 no_push，Lily readiness 旗標仍 false，未碰 Lily 源目錄。版本標籤 `b14-20261202`（`index.html` BUILD 與所有 `?v=`）。
+
+## 根因（真瀏覽器、iPad 模擬、預設流程；`tests_p0/b14_measure_root_cause.py`，數據 `tests_p0/b14_measure_before*.json`）
+- **沒有程式錯誤**：塔會自動開火（不需要答題）、傷害會套用；只有「蓋塔／升級」要答題，答題期間世界時間 ×0.25。
+- **數字本身殺不死**：b13 怪物 HP 11、速度 65；花塔 1 級傷害 1、間隔 1300ms → DPS 0.77，殺一隻要連續打 11 發 ≈ 14.3 秒。怪在第一槽（最常點）射程內只待 523px／65 ≈ 8.0 秒；6 個槽位的射程內停留 3.7–11.3 秒，**沒有任何槽位在停留時間內能殺死 1 隻**（就算 100% 集火）。
+- **目標選擇讓火力分散**：`nearest()` 打「離塔最近」的，排隊的怪輪流被打，每隻只吃到 4–6 發，無人死亡（實測 7 種情境各 55 秒：塔共開火約 28 發、擊殺 0、洩漏 4、金幣停在 3）。
+- **怪一開場就出現**：第一批怪在 t=0 生成，小朋友蓋第一座塔要 ≈6–11 秒（答題慢動作），怪早就走過第一槽。只有弓手英雄的遠距離射擊能救場；預設戰士／魔法師 0 擊殺。
+- 以前的模擬沒建模：排隊分散火力、開局沒塔時怪已走、慢動作對冷卻的影響，所以才會算出「80% 過關」。
+
+## 修改
+`js/balance.js`（version b14）與 `js/battle.js`：
+1. **逐關逐波的 HP／速度表**（`BALANCE.monster.hp/speed`，`BALANCE.monsterStats(stage,wave,boss)`）。
+2. **領先目標**（`targeting:'lead'`，`towerTarget()`）：塔集火射程內走得最遠的怪，一隻一隻殺，不再分散。
+3. **開局寬限**（`grace`）：第一座塔蓋好後 1.2 秒才出第一批怪；若 20 秒（不含答題）都沒蓋也自動開始。出怪計時在這之前不走。
+4. **擊殺金幣隨關卡成長**：`BALANCE.killGold(stage,boss)`＝7＋（關卡−1）；Boss 30。
+5. 泡泡塔更快（1 級間隔 1700→1300ms、2 級 1400→1100ms），讓第 2 關起三種塔都夠用。
+6. 其餘（起始 20、蓋塔 20、升級 30、答對 +3、10 顆愛心、每關 3 波）不變。
+
+## 前後對照
+| 項目 | b13 | b14 |
+|---|---|---|
+| 怪 HP（關 1／2／3／4／5，每波相同） | 11／12／13／14／14 | 第 1–3 波：關1 3/4/5；關2 4/6/8；關3 5/8/11；關4 6/10/14；關5 7/12/17 |
+| 怪速（px/s） | 65／67／69／71／71 | 關1 36/38/41；關2 38/42/45；關3 40/44/48；關4 42/47/51；關5 44/50/54 |
+| Boss（關5最後一隻） | HP 36、速 40 | HP 40、速 36 |
+| 塔（花 1 級） | 傷害1、1300ms、射程230、減速 | 同（花、星不變）；泡泡 1 級 1300ms（原 1700） |
+| 目標 | 最近 | 領先（走最遠） |
+| 擊殺金幣 | 5（Boss 20） | 7／8／9／10／11（Boss 30） |
+| 開場 | t=0 出怪 | 第一塔後 1.2 秒（或 20 秒不含答題） |
+| 第 1 關第 1 波單塔（花、第 1 槽） | 0／4 擊殺 | 4／4 擊殺 |
+
+## 驗證
+- **真瀏覽器、即時（`tests_p0/b14_balance_playtest.py real`）**：第 1 關，只蓋 1 座塔、不升級、關英雄：花／星／泡泡塔在第 1 槽第 1 波 4／4 全殺、0 洩漏；金幣時間線（花）：蓋塔後 3 → 10.2s 10 → 14.2s 17 → 18.1s **24（≥20，可蓋第 2 座）** → 22.1s 31；星塔 15.5s 達 20。三種英雄職業（戰士／弓手／魔法師）同樣 4／4。完整流程（含英雄）：第 1 座 5.8s、金幣 ≥20 於 17.7s、第 2 座 21.5s，15／15 擊殺、10 顆愛心全保留。
+- **快轉但跑真遊戲程式碼（`... ff`）**：第 1–2 關第 1–2 波單塔（花／星／泡泡 × 6 槽）全數擊殺；合理蓋塔順序（答對 80%／50%、三職業、關 1–5）全過關，關 1–4 愛心 10，關 5 80%→10、50%→9；金幣≥20 時間／第 2 座：關1 19.0s／26.1s、關2 22.9s／30.0s、關3 22.9s／30.0s、關4 25.5s／32.6s、關5 28.1s／35.2s（答對率 50% 時第 2 座晚 5–5.5 秒）。偷懶只蓋 1 座：關1 過（8 心）、關2 勉強過（2 心）、關3 敗（需要多蓋塔，合理）。
+- **模擬校準（`tools/sim_balance_b14.py`，`tests_p0/b14_sim_calibration.json`、`b14_balance_sim.json`）**：與真遊戲逐發比對，命中時間差 ≤0.1 秒、位置差 ≤5px，關2/關3 擊殺時間差 <1 秒；只在「怪剛好在射程邊緣」的刀口情境結果不同（模擬略悲觀）。舊 `sim_balance_b13.py` 作廢。
+- 舊測試因開局寬限改兩處：`p0_playtest.py`（答題前 `startClock(0)` 讓怪存在以檢查「答題時怪慢動作」）、`b11_audio_playtest.py`（無怪時先生成一隻）；`p0c` 需要的 `/tmp/qrvenv`（QR 解碼，cv2）在換機後消失，已重建。
+- 舊測試因開局寬限與更快的前波，後續補跑時曾失敗，**當時並未全過**（見下方「第十四批補」）。08:51 的 `b12_preflight_result.json` 為 FAIL（`validate_regressions_b11.py` exit 1）。修正測試與 QR 疊層並重跑後，最終結果見最末檢查點。
+
+## 截圖（`shots_p0/37_*`，已被 .gitignore，不發佈）
+`37_00_grace_wait_for_first_tower.png`（蓋第一座塔前沒有怪）、`37_01_wave1_tower_hitting.png`（第 1 波單塔打怪，-1）、`37_02_gold_rising_first_kill.png`／`37_02b_gold_rising_second_kill.png`（金幣上升）、`37_03_second_tower_built.png`（第 2 座塔，金幣 14）、`37_04_later_wave3.png`（第 3 波）、`37_05_story_end.png`。
+
+
+---
+
+# 第十四批補：驗證中斷後重跑（檢查點，2026-12-02 08:56，新加坡時間 UTC+8）
+
+`tests_p0/b12_preflight_result.json`（08:51）為 FAIL：`validate_regressions_b11.py` exit 1。原因是當時 `p0_playtest.py` 尚未加上 `startClock(0)`，開局寬限讓答題時沒有活怪，`monsters_move_during_q` 為 false，`game_core` 不過。之後已補 `startClock(0)` 並單獨重跑 `p0_playtest.py` 通過，但寫入 CHANGES 時全套預檢（08:54 啟動的 `b12_preflight.py`）尚未跑完；`p0b`／`p0c` 的 regression json 在 08:55 被清空。此處更正：08:51 預檢結果是 FAIL，不是全過。正在等該次預檢結束後，再依序重跑 `validate_regressions_b11.py`、完整 `b12_preflight.py`、Part A／B／C、`b14_balance_playtest.py real`。無 commit／push。
+
+
+---
+
+# 第十四批補：08:57 預檢失敗原因與修正（檢查點，2026-12-02 09:08，新加坡時間 UTC+8）
+
+中斷後那次 `b12_preflight.py`（08:54–09:02）17 支 runner 皆 exit 0，但 `validate_regressions_b11.py` 仍 FAIL：`game_core` 與 `large_QR` 為 false。
+
+- `game_core`：`p0_regression_b11.json` 的 `hero_auto_attacks` 為 0（其餘條件都過）。b14 第 1 波怪血量低、死得快，測英雄攻擊時遊戲可能已在波間休息，`spawn()` 直接 return，場上沒有活怪。這是測試假設過期，不是戰鬥邏輯迴歸。已在 `p0_playtest.py` 探測前清掉 `breaking`／`done`、必要時提高 goal，再生成並放到英雄射程。
+- `large_QR`：`decoded_big_equals` 為 false。截圖 `b11_regression_shots/12b_savecard_big_qr.png` 上，「點我開始冒險」（`#kx-start-audio`，z-index 950）壓在全螢幕 QR（`#kx-qrbig`，原 z-index 60）上，OpenCV 解不出來。並行負載下若 Start 還沒就緒就跳到 SaveCard，之後 Start 仍會建立該按鈕。這不是數值迴歸。已把 QR 疊層改為 z-index 2000（高於開始鈕 950、喇叭 900、版本號 980、聲音設定 1100，仍低於轉橫提示 99999）；`p0c_playtest.py` 改為等 Start／SaveCard 真正啟動，並清掉殘留開始鈕。
+
+無 commit／push。接著單獨重跑 `p0_playtest.py`、`p0c_playtest.py` 與 `validate_regressions_b11.py`。
+
+
+---
+
+# 第十四批補：validate_regressions_b11.py 已過（檢查點，2026-12-02 09:08，新加坡時間 UTC+8）
+
+單獨重跑 `p0_playtest.py`、`p0c_playtest.py` 後，`validate_regressions_b11.py` 9/9 全過（`game_core`：`hero_auto_attacks`=3；`large_QR`：`decoded_big_equals` true）。正在跑完整 `b12_preflight.py`，其後再跑 Part A／B／C 與 `b14_balance_playtest.py real`。無 commit／push。
+
+
+---
+
+# 第十四批補：完整 b12_preflight.py 已過（檢查點，2026-12-02 09:16，新加坡時間 UTC+8）
+
+`tests_p0/b12_preflight.py` 17 支 runner 全為 exit 0，`validate_regressions_b11.py` exit 0，結果 PASS（見 `tests_p0/b12_preflight_result.json`）。接著跑 Part A／B／C 與 `b14_balance_playtest.py real`。無 commit／push。
+
+
+---
+
+# 第十四批補：Part A／B／C 已過（檢查點，2026-12-02 09:18，新加坡時間 UTC+8）
+
+`b13_part_a_playtest.py` 8/8、`b13_part_b_playtest.py` 13/13、`b13_part_c_playtest.py` 14/14，皆 exit 0、0 JS 錯誤。Part B 動態讀取 BALANCE（擊殺金幣等），未寫死 b13 數值。接著跑 `b14_balance_playtest.py real`。無 commit／push。
+
+
+---
+
+# 第十四批補：b14 real 第一次差一項（檢查點，2026-12-02 09:32，新加坡時間 UTC+8）
+
+`b14_balance_playtest.py real` 第 1 波單塔（關英雄，花／星／泡泡、第 1 槽）仍是 4／4 全殺、0 洩漏；完整劇情 15／15 擊殺、10 心、第 2 座約 21.5s。失敗的是檢查名 `real_story_wave1_all_killed_with_hero`（實際檢查的是「有英雄」的單塔嚴謹場）：戰士那場 `wait_for_function` 75 秒逾時，只出了 1 隻怪、塔打了 2 下（HP 剩 1）後 Phaser 迴圈停住，沒有 JS 錯誤。弓手／魔法師同條件 4／4。隨後單獨重跑戰士＋英雄兩次皆 4／4、金幣約 18.1s 達 20，判定為偶發凍結而非數值或戰鬥迴歸。已在 real 嚴謹場加上「逾時或第 1 波未清完則重跑一次」。正在重跑完整 real。無 commit／push。
+
+
+---
+
+# 第十四批補：最終重跑結果（2026-12-02 09:40，新加坡時間 UTC+8）
+
+更正：稍早寫入第十四批「驗證」時，全套預檢尚未跑完，且 08:51 的 `b12_preflight_result.json` 其實是 FAIL。中斷後查完並修正，最終結果如下。無 commit／push，HEAD 仍 detached `d3432ff`，push URL 維持 `no_push`，Lily readiness 仍 false（`productionReady`／`sourceReady`／`runtimeUseAllowed`），未碰 Lily 源目錄。
+
+## 失敗原因與修正
+1. `validate_regressions_b11.py` 的 `game_core`：`hero_auto_attacks` 為 0。b14 第 1 波死得快，測試在波間休息呼叫 `spawn()` 會直接 return，場上沒怪。已改 `p0_playtest.py`（清 `breaking`／`done`、必要時提高 goal 再生成）。
+2. 同檔的 `large_QR`：全螢幕 QR（`#kx-qrbig` 原 z-index 60）被「點我開始冒險」（z-index 950）擋住，解碼失敗。並行時若 Start 尚未就緒就跳 SaveCard，開始鈕會殘留。已把 QR 疊層改為 z-index 2000（`js/savecard.js`），並讓 `p0c_playtest.py` 等待場景就緒、清掉殘留按鈕。
+3. `b14_balance_playtest.py real` 第一次：單塔 4／4 與劇情 15／15 都過，但戰士＋英雄那場 Phaser 迴圈偶發停住（75 秒逾時、無 JS 錯誤）。單獨重跑戰士兩次皆 4／4。已在 real 嚴謹場加上逾時則重跑一次。第二次完整 real 全過。
+
+## 最終套件結果（皆 exit 0，0 JS／console 錯誤）
+| 套件 | 結果 |
+|---|---|
+| `validate_regressions_b11.py` | PASS，9／9 |
+| `b12_preflight.py`（17 支 runner＋上述驗證） | PASS（`tests_p0/b12_preflight_result.json`） |
+| 其中 `p0_playtest.py`／`p0_hero_jobs.py`／`p0b_playtest.py`／`p0c_playtest.py` | 皆 exit 0 |
+| `b13_part_a_playtest.py` | 8／8 |
+| `b13_part_b_playtest.py` | 13／13（動態讀 BALANCE，未寫死 b13 金幣） |
+| `b13_part_c_playtest.py` | 14／14 |
+| `b14_balance_playtest.py real`（第二次） | 8／8 全 true：花／星／泡泡第 1 槽第 1 波 4／4；三職業有英雄亦 4／4；劇情 15／15、10 心、第 2 座 21.6s；金幣花 18.1s／星 15.5s 達 20 |
+
+第 1 波單塔（關英雄、第 1 槽）仍是 4／4 全殺、0 洩漏。
+
+
+---
+
+# 第十四批補：預覽目錄 `/preview/` 與線上存檔隔離（2026-12-02，新加坡時間 UTC+8）
+
+Raymond 已同意把 b14 佈到線上根目錄 `/princess-game/`（BUILD `b14-20261202`，**沿用既有 live 存檔鍵**，楷芯的存檔不被改寫）以及 `/princess-game/preview/`（獨立存檔鍵）。本機全套已過：`b12_preflight.py` 17 支 runner＋`validate_regressions_b11.py` 9／9、Part A 8／8、B 13／13、C 14／14、預覽隔離與 d3432ff 舊存檔相容皆通過。Lily readiness 仍 false。
+
+## 遊戲用到的儲存鍵（只在 `js/`，無 sessionStorage／IndexedDB／cookie／Cache API；沒有隨遊戲發送的 service worker）
+線上（live）鍵名：
+- `kx_save_v2`：主存檔（`SAVE_KEY`，`js/save.js`）
+- `kx_save_v2_bak`：上次寫入前的備份（`SAVE_BAK`）
+- `pg_save`：舊版 v1，只讀並遷移，現行程式不再寫入
+- `kx_audio_settings_v1`：音樂／音效偏好（`js/audio.js`）
+- `kx_save_v2_before_import`：匯入存檔碼前的快照（`js/savecard.js`）
+- `kx_save_v2_before_wardrobe{3,4,5,6,7}`：衣櫃遷移一次性快照（`js/character.js`，`'kx_save_v2_before_wardrobe'+version`）
+
+另有 `navigator.storage.persist()`（來源層的持久權限，不改鍵值）。`js/build.js` 只會 **unregister 與目前頁面目錄 scope 完全相同** 的舊 service worker，不會動 `/princess-game/` 的 live scope。
+
+## 隔離作法
+- 新增 `preview/`：自帶 b14 的 JS（不可引用 `../js`，否則佈上去會載到線上舊 JS）。未改動的圖片／音檔／`data/*.json` 透過 `window.KX_ASSET_BASE`（`new URL('../', location.href)`）走向 `../assets`、`../data`，不複製 200+ 資源檔。
+- `preview/index.html` 在任何遊戲腳本之前設定 `window.KX_STORAGE_PREFIX='preview_'`，並載入 `preview/js/storage-preview.js`：把 `localStorage`／`sessionStorage` 的 getItem／setItem／removeItem／clear／key／length 與屬性存取全部加上前綴；`clear()` 只刪 `preview_` 開頭的鍵；IndexedDB 的 open／deleteDatabase 同樣加前綴（遊戲本身未使用 IDB）。遊戲仍寫 `kx_save_v2` 等名稱，實際落到 `preview_kx_save_v2`。
+- 預覽版不讀、不寫、不清 live 鍵。BUILD 為 `b14-preview-20261202`，左下角標籤為「v b14-preview-20261202　預覽版」，頁面標題含「預覽版」。
+- 預覽 `Build.url` 以 `KX_ASSET_BASE` 解析相對路徑；`uiPath` 改走 `Build.url`（根目錄的 `window.Build` 未定義是既有狀況，在根目錄相對路徑仍正確，但預覽必須改，否則開始鈕圖會請求 `/preview/assets/...`）。根目錄的 `js/audio.js`／`js/build.js`／`js/save.js` **未改**，live 鍵名不變。
+- `feedback/` 不在 `preview/` 內。
+
+## 本機驗證（路徑 `/princess-game/preview/`，iPad Chromium）
+- 預先寫入全部 live 鍵的假存檔，遊玩預覽後 live 鍵位元組完全不變；預覽另外寫入 `preview_kx_save_v2`、`preview_kx_save_v2_bak`、`preview_kx_save_v2_before_wardrobe7`。
+- 第 1 關第 1 波單塔（花、第 1 槽、關英雄）4／4 全殺、0 洩漏，金幣 31（≥20）。無 JS 錯誤，無 `/preview/assets/` 404。
+- 根目錄 b14 載入一份 d3432ff 時期的 `kx_save_v2`（星星 42、角色魔法師 A3／粉／B2、leitner 等）後資料仍在，且根目錄不寫 `preview_` 鍵、標籤為 `v b14-20261202`。
+- 截圖：`shots_p0/38_00_preview_loads_label.png`、`38_00b_preview_after_reload.png`、`38_01_wave1_one_tower.png`、`38_02_gold_and_kills.png`、`38_03_gold_reaches_20.png`（不進版控）。
+
+## 即將提交的檔案清單（live 行為只來自下列根目錄檔；預覽是新增目錄）
+會加入／變更：
+- `index.html`（BUILD `b14-20261202`）
+- `js/balance.js`、`js/battle.js`（第十四批數值、領先目標、開局寬限）
+- `js/savecard.js`（全螢幕 QR z-index 60→2000，避免開始鈕擋住）
+- `CHANGES_P0.md`
+- `tools/sim_balance_b14.py`（新，僅工具，不影響線上頁面）
+- `preview/index.html`
+- `preview/js/storage-preview.js`（新）
+- `preview/js/build.js`、`preview/js/audio.js`（預覽專用：資源根目錄、儲存無關的路徑修正、預覽標籤）
+- `preview/js/` 其餘 b14 JS 副本（含 `vendor/`、`phaser.min.js`；與當時根目錄 JS 相同，save 鍵名仍是程式內的 `kx_save_v2`，由 shim 加前綴）
+
+不加入：`feedback/`、`tools/import_character_v3.py`–`v6.py`、`shots_p0/`、`tests_p0/`。根目錄 `js/save.js`、`js/audio.js`、`js/build.js` 不改。Lily readiness 仍為 false。

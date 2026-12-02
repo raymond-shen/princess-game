@@ -20,7 +20,7 @@ class Battle extends Phaser.Scene{constructor(){super('Battle');}
  init(d){this.stage=d.stage;this.wave=1;this.waves=BALANCE.waves;this.waveSpawned=0;this.goal=[1,2,3].reduce((n,w)=>n+this.waveSize(w),0);this.killed=0;this.passed=0;this.spawned=0;this.mons=[];this.towers={};this.streak=0;this.rainbow=0;
   this.hearts=HEARTS;this.mistakes=0;this.qOpen=false;this.picking=false;this.picker=null;this.pending=null;this.hitStop=0;this.lastItem=null;this.done=false;this.defeated=false;this.breaking=false;
   this.fails=window.StageFails[this.stage.n]||0;this.mercy=this.fails>=BALANCE.assist.afterDefeats;this.coins=BALANCE.coins.start+(this.mercy?BALANCE.assist.coins:0);this.speedMul=this.mercy?BALANCE.assist.speedMul:1;
-  this.correctTotal=0;this.t0=Date.now();this.hero=null;this.heroWrap=null;this.heroCd=800;this.heroBusy=false;this.answering=false;this.q=null;}
+  this.correctTotal=0;this.t0=Date.now();this.started=!BALANCE.grace;this.graceT=0;this.hero=null;this.heroWrap=null;this.heroCd=800;this.heroBusy=false;this.answering=false;this.q=null;}
  get busy(){return this.qOpen||this.picking;}
  create(){this.events.once('shutdown',()=>Sound.cancelPrompt());sky(this,0xa8e6cf,0xdcedc1);const g=this.add.graphics();g.lineStyle(70,0xf4e1b5);g.beginPath();g.moveTo(...PATH[0]);PATH.forEach(p=>g.lineTo(...p));g.strokePath();
   g.lineStyle(8,0xffffff,0.45);g.beginPath();g.moveTo(...PATH[0]);PATH.forEach(p=>g.lineTo(...p));g.strokePath();
@@ -56,7 +56,7 @@ class Battle extends Phaser.Scene{constructor(){super('Battle');}
   btn(this,W-50,40,70,60,'🗺️',0xffe0f0,()=>{Save.write();this.scene.start('Map');},30).setDepth(20);
   const sd=Save.data;Char.ensure(this,sd.character,()=>{if(this.heroWrap)return;this.heroWrap=this.add.container(...HERO_POS).setDepth(8);
    this.hero=Char.build(this,0,0,190,sd.character,sd.equipped,'happy');this.heroWrap.add(this.hero);this.tweens.add({targets:this.hero,y:-8,duration:800,yoyo:true,repeat:-1});});
-  this.spawnTimer=this.time.addEvent({delay:this.spawnDelay(),loop:true,callback:()=>this.spawn()});this.spawn();
+  this.spawnTimer=this.time.addEvent({delay:this.spawnDelay(),loop:true,callback:()=>{if(this.started)this.spawn();}});if(this.started)this.spawn();
   this.time.addEvent({delay:20000,loop:true,callback:()=>checkRest(this)});
   Sound.say('守住城堡，打完 3 波怪物就過關！開局可以蓋一座塔。');this.updHud();this.paintSlots();this.showBanner('第 1 波，準備！',6000);if(this.mercy)floatText(this,W/2,120,'小精靈多給你一些金幣了！','#ffeb3b');}
  // princess expression: art layer (princess_expr_*) if delivered, else a small emoji bubble over her head
@@ -105,22 +105,27 @@ class Battle extends Phaser.Scene{constructor(){super('Battle');}
   this.spawned++;this.waveSpawned++;const c=this.add.container(...this.posAt(0)).setDepth(6);const shadow=this.add.ellipse(0,26,50,14,0x000000,0.15);
   const ae=Art.entry(kind.art),art=Art.has(this,kind.art),disp=art?(ae.displayPx||(last?180:84)):0,gy=MON_GROUND-(art?(ae.floatPx||0):0);
   const t=art?Art.make(this,0,gy,kind.art,disp,kind.e):this.add.text(0,0,kind.e,{fontSize:last?'110px':'56px'}).setOrigin(0.5);if(t.baseScale==null)t.baseScale=1;
-  const barY=art?Math.round(gy-disp*0.93-14):-50;const M=BALANCE.monster,hpN=Math.min(this.stage.n,M.hpStageCap||this.stage.n),spN=Math.min(this.stage.n,M.speedStageCap||this.stage.n),hpMax=last?M.bossHP:(M.hpBase+(hpN-1)*M.hpPerStage);
-  const bar=this.add.graphics();c.add([shadow,t,bar]);const speed=(last?M.bossSpeed:M.speedBase+(spN-1)*M.speedPerStage)*this.speedMul;
+  const barY=art?Math.round(gy-disp*0.93-14):-50;const MS=BALANCE.monsterStats(this.stage.n,this.wave,last),hpMax=MS.hp;
+  const bar=this.add.graphics();c.add([shadow,t,bar]);const speed=MS.speed*this.speedMul;
   const m={c,t,bar,barY,flip:art&&!!ae.flipWhenMovingRight,d:0,hp:hpMax,hpMax,alive:true,kind,speed,slowT:0,slowMul:1,boss:last,wave:this.wave};this.mons.push(m);this.drawHp(m);
   this.tweens.add({targets:t,scaleY:t.baseScale*0.9,scaleX:t.baseScale*1.08,duration:300,yoyo:true,repeat:-1});
   if(!Save.data.seenMonsters.includes(kind.id))Save.data.seenMonsters.push(kind.id);this.updHud();}
  drawHp(m){const y=m.barY==null?-50:m.barY;m.bar.clear();m.bar.fillStyle(0xffffff).fillRoundedRect(-30,y,60,10,5);m.bar.fillStyle(m.slowT>0?0x80deea:0xff6fae).fillRoundedRect(-30,y,60*Math.max(0,m.hp)/m.hpMax,10,5);}
+ // b14: monsters wait for the first tower (or grace.maxMs of un-busy time) so a slow first build is never punished
+ startClock(delay){if(this.started)return;this.started=true;const D=delay||0;this.spawnTimer.elapsed=-D;this.time.delayedCall(D,()=>{if(!this.done)this.spawn();});}
  update(t,dt){if(this.hitStop>0){this.hitStop-=dt;return;}if(this.done)return;
+  if(!this.started){if(!this.busy)this.graceT+=dt;if(this.graceT>=BALANCE.grace.maxMs)this.startClock(0);}
   const f=this.busy?SLOW:1,sdt=dt*f;
   for(const m of this.mons){if(!m.alive)continue;let sp=m.speed;if(m.slowT>0){m.slowT-=sdt;sp*=m.slowMul;if(m.slowT<=0)this.drawHp(m);}
    m.d+=sp*sdt/1000;if(m.d>=this.pathLen){this.reachCastle(m);continue;}const[x,y]=this.posAt(m.d);if(m.flip&&Math.abs(x-m.c.x)>0.01)m.t.setFlipX(x>m.c.x);m.c.setPosition(x,y);}
   if(this.done)return;
   for(const k in this.towers){const tw=this.towers[k];tw.cd-=sdt;if(tw.cd>0)continue;const st=TOWER_TYPES[tw.type].lv[tw.lv-1];const[x,y]=SLOTS[k];
-   const m=this.nearest(x,y,st.range);if(m){this.towerFire(k,m);tw.cd=st.rate;}else tw.cd=0;}
+   const m=this.towerTarget(x,y,st.range);if(m){this.towerFire(k,m);tw.cd=st.rate;}else tw.cd=0;}
   if(this.heroWrap&&!this.heroBusy){this.heroCd-=sdt;if(this.heroCd<=0){const J=this.heroJob();const m=this.nearest(HERO_POS[0],HERO_POS[1]-60,J.range);
    if(m){this.heroAttack(m,false);this.heroCd=J.rate;}else this.heroCd=0;}}
   Save.data.playMs+=dt;}
+ // b14: towers focus the monster closest to the castle (largest path distance d; ties -> lowest hp) so damage is not spread over the whole queue
+ towerTarget(x,y,r){if(BALANCE.targeting!=='lead')return this.nearest(x,y,r);let best=null;for(const m of this.mons){if(!m.alive)continue;if(Phaser.Math.Distance.Between(x,y,m.c.x,m.c.y)>r)continue;if(!best||m.d>best.d||(m.d===best.d&&m.hp<best.hp))best=m;}return best;}
  nearest(x,y,r){let best=null,bd=r||1e9;for(const m of this.mons){if(!m.alive)continue;const d=Phaser.Math.Distance.Between(x,y,m.c.x,m.c.y);if(d<bd){bd=d;best=m;}}return best;}
  // projectile helper: a shape or emoji flying to the monster, then onHit()
  shoot(x,y,m,color,onHit,emoji){if(!m)return;const b=emoji?this.add.text(x,y,emoji,{fontSize:'34px'}).setOrigin(0.5).setDepth(30):this.add.circle(x,y,12,color||0xff9ec4).setDepth(30);
@@ -130,7 +135,7 @@ class Battle extends Phaser.Scene{constructor(){super('Battle');}
   stars(this,m.c.x,m.c.y,o.big?18:8);floatText(this,m.c.x,m.c.y-30,'-'+dmg,o.big?'#ffeb3b':'#fff59d');m.d=Math.max(0,m.d-(o.knock==null?14:o.knock));
   if(o.slowMs){m.slowT=Math.max(m.slowT,o.slowMs);m.slowMul=o.slowMul;}
   this.tweens.add({targets:m.t,scaleX:m.t.baseScale*1.25,scaleY:m.t.baseScale*0.8,duration:70,yoyo:true});this.drawHp(m);
-  if(m.hp<=0){m.alive=false;this.killed++;Save.data.gems+=1;const pay=m.boss?BALANCE.coins.boss:BALANCE.coins.kill;this.giveCoins(pay,m.c.x,m.c.y-40);floatText(this,m.c.x,m.c.y-60,'🪙+'+pay,'#ffeb3b');
+  if(m.hp<=0){m.alive=false;this.killed++;Save.data.gems+=1;const pay=BALANCE.killGold(this.stage.n,m.boss);this.giveCoins(pay,m.c.x,m.c.y-40);floatText(this,m.c.x,m.c.y-60,'🪙+'+pay,'#ffeb3b');
    this.tweens.killTweensOf(m.t);m.bar.clear();this.tweens.add({targets:m.c,scaleX:1.3,scaleY:0.2,alpha:0,duration:160,ease:'Cubic.easeIn',onComplete:()=>m.c.destroy()});fxStarsAway(this,m.c.x,m.c.y,m.boss?12:7);this.updHud();this.checkEnd();}}
  checkEnd(){if(this.done)return;if(this.hearts<=0)return;const waveDone=this.waveSpawned>=this.waveSize(this.wave)&&!this.mons.some(m=>m.alive&&m.wave===this.wave);if(waveDone&&!this.breaking){if(this.wave>=this.waves&&this.killed+this.passed>=this.goal){this.time.delayedCall(600,()=>this.win());return;}if(this.wave<this.waves)this.startBreak();}else if(this.killed+this.passed>=this.goal)this.time.delayedCall(600,()=>this.win());}
  startBreak(){this.breaking=true;this.showBanner('第 '+(this.wave+1)+' 波，準備！',BALANCE.breakMs);this.time.delayedCall(BALANCE.breakMs,()=>{if(this.done)return;this.wave++;this.waveSpawned=0;this.breaking=false;this.updHud();this.spawn();});}
@@ -175,7 +180,7 @@ class Battle extends Phaser.Scene{constructor(){super('Battle');}
   so.topY=g.isArt?TOWER_GROUND-(g.height*g.originY-(Art.entry(k).bboxPx||[0,0])[1])*g.baseScale:-40;return g;}
  buildTower(i,type){const[x,y]=SLOTS[i],so=this.slotObjs[i],T=TOWER_TYPES[type];if(so.pulse)so.pulse.stop();if(so.art)so.art.setVisible(false);if(so.base&&so.base.setFillStyle){so.base.setVisible(true).setScale(1).setFillStyle(T.color,0.55).setStrokeStyle(5,0xffffff);}
   const g=this.towerSprite(i,type,1);g.setScale(0);this.tweens.add({targets:g,scale:g.baseScale,duration:400,ease:'Back.easeOut'});so.lv.setText('★');
-  this.towers[i]={type,lv:1,cd:300};this.coins-=BALANCE.coins.build;stars(this,x,y,20);Sound.chime(5);floatText(this,x,y+so.topY-20,T.name+'！','#ffffff');this.updHud();}
+  this.towers[i]={type,lv:1,cd:300};this.coins-=BALANCE.coins.build;this.startClock(BALANCE.grace?BALANCE.grace.afterBuildMs:0);stars(this,x,y,20);Sound.chime(5);floatText(this,x,y+so.topY-20,T.name+'！','#ffffff');this.updHud();}
  upgradeTower(i){const tw=this.towers[i],[x,y]=SLOTS[i],so=this.slotObjs[i];tw.lv=2;tw.cd=0;so.lv.setText('★★');if(!so.t.isArt&&so.base&&so.base.setStrokeStyle)so.base.setStrokeStyle(7,0xffd54f);
   const g=this.towerSprite(i,tw.type,2);const b=g.baseScale;g.setScale(b*0.6,b*1.3);this.tweens.add({targets:g,scaleX:b,scaleY:b,duration:420,ease:'Elastic.easeOut'});
   this.coins-=BALANCE.coins.upgrade;stars(this,x,y+so.topY/2,28);fxSparkle(this,x,y+so.topY/2,40);Sound.fanfare();floatText(this,x,y+so.topY-20,'升級 ⬆','#ffeb3b');this.updHud();}
